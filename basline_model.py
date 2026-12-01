@@ -1,13 +1,15 @@
 # =====================================================================
 # Berk & Green (2004): simulation, validation and comparative statics
+# Equation (eq.) and page numbers refer to the published version, JPE 112(6).
+# Equation numbers in brackets, e.g. (11), refer to the extract.
 #   Cell 1  Inputs (the only place numbers are set)
 #   Cell 2  Model and theory functions
 #   Cell 3  Formula check
 #   Cell 4  Main simulation
 #   Cell 5  Validation checks 1-5
-#   Cell 6  Figure 1: eq. 47 from theory vs simulation (+ check 6)
+#   Cell 6  Figure 1: eq. 35 from theory vs simulation (+ check 6)
 #   Cell 7  Power check: rejection rates across many seeds
-#   Cell 8  Funds that actually earned r vs eq. 47
+#   Cell 8  Funds that actually earned r vs eq. 35
 #   Cell 9  Comparative statics: fee and return noise
 #   Cell 10 Publication figures
 # =====================================================================
@@ -110,39 +112,40 @@ def add_standardised_surprise(df, params):
 
 
 def belief_densities(params, n_grid=2000):
-    """F_t(phi), Prop. 3-4: density of beliefs among funds alive at the end of year t.
+    """g_hat_t(phi), Prop. 3 (eq. 22, p. 1282): density of beliefs among funds still open at the end of year t.
+    It integrates to the survival probability P_t; normalising it gives g_t (eq. 25) and G_t (eq. 24).
     Each year beliefs move by Normal(0, v_t), v_t = 1/(gamma+(t-1)omega) - 1/(gamma+t omega);
     beliefs below phi_bar are dropped (the grid starts at phi_bar)."""
     omega, gamma = precisions(params)
     grid = np.linspace(params["phi_bar"], params["phi0"] + 8 * params["eta"], n_grid)
     step = grid[1] - grid[0]
-    F = {}
+    g = {}
     for t in range(1, params["T"] + 1):
         sd = np.sqrt(1 / (gamma + (t - 1) * omega) - 1 / (gamma + t * omega))
         if t == 1:
-            F[t] = stats.norm.pdf(grid, params["phi0"], sd)
+            g[t] = stats.norm.pdf(grid, params["phi0"], sd)
         else:
             move = stats.norm.pdf(grid[:, None], grid[None, :], sd)   # chance of old phi -> new phi
-            F[t] = move @ F[t - 1] * step
-    return grid, step, F
+            g[t] = move @ g[t - 1] * step
+    return grid, step, g
 
 
 def survival_prop4(params):
-    """Prop. 4: P_t = area under F_t."""
-    grid, step, F = belief_densities(params)
-    return pd.Series([F[t].sum() * step for t in range(1, params["T"] + 1)],
+    """Prop. 4 (p. 1282): P_t = area under g_hat_t."""
+    grid, step, g = belief_densities(params)
+    return pd.Series([g[t].sum() * step for t in range(1, params["T"] + 1)],
                      index=range(1, params["T"] + 1))
 
 
-def eq46_new_flow(r, t, params):
-    """Paper's eq. 46: new-money flow for a fund that survives return r in year t."""
+def eq34_new_flow(r, t, params):
+    """Paper's eq. 34 (p. 1285): new-money flow for a fund that survives return r in year t."""
     omega, gamma = precisions(params)
     k = omega / (gamma + t * omega)
     return (k / params["f"] - 1) * r + (k / (2 * params["f"]))**2 * r**2
 
 
 def rho(r, t, params):
-    """Paper's p. 22: a fund closes after return r if its belief was below rho(r) (eq. 12)."""
+    """Paper's p. 1286: a fund closes after return r if its belief was below rho(r) (eq. 12)."""
     omega, gamma = precisions(params)
     k = omega / (gamma + t * omega)
     if r <= -2 * params["f"] / k:
@@ -150,28 +153,28 @@ def rho(r, t, params):
     return params["phi_bar"] / (1 + (r / (2 * params["f"])) * k)
 
 
-def eq47_theory(r, age, params, grid, step, F, weighted=False):
-    """Paper's eq. 47 from F_{t-1}: share staying x eq. 46 + share closing x (-1).
-    weighted=True also weights F_{t-1} by P(r | phi): funds that actually earned r."""
+def eq35_theory(r, age, params, grid, step, g, weighted=False):
+    """Paper's eq. 35 (p. 1286) from g_{t-1}: share staying x eq. 34 + share closing x (-1).
+    weighted=True also weights g_{t-1} by P(r | phi): funds that actually earned r."""
     omega, gamma = precisions(params)
     t = age + 1                                                # return earned the year after age a
-    weight = F[age].copy()
+    weight = g[age].copy()
     if weighted:
         sd_r = (2 * params["f"] / grid) * np.sqrt(1 / omega + 1 / (gamma + (t - 1) * omega))
         weight = weight * stats.norm.pdf(r, 0, sd_r)
     cutoff = max(params["phi_bar"], rho(r, t, params))
     share_stay = weight[grid >= cutoff].sum() / weight.sum()
-    return share_stay * eq46_new_flow(r, t, params) + (1 - share_stay) * (-1)
+    return share_stay * eq34_new_flow(r, t, params) + (1 - share_stay) * (-1)
 
 
-def eq47_simulated(df, age, r, params):
-    """Same as eq47_theory, but shares are counted from simulated funds alive at age a."""
+def eq35_simulated(df, age, r, params):
+    """Same as eq35_theory, but shares are counted from simulated funds alive at age a."""
     t = age + 1
     phis = df[(df["t"] == age) & (df["closed"] == False)]["phi"].to_numpy()
     R = phis + r / (2 * params["f"] / phis)                    # investor return r -> manager return R
     would_close = update_belief(phis, R, t, params) < params["phi_bar"]
     share_stay = 1 - would_close.sum() / len(phis)
-    return share_stay * eq46_new_flow(r, t, params) + (1 - share_stay) * (-1)
+    return share_stay * eq34_new_flow(r, t, params) + (1 - share_stay) * (-1)
 
 
 def run_checks(df, params, P_theory):
@@ -248,14 +251,14 @@ print(survival_table.round(4).to_string())
 print()
 
 
-#%% 6. Figure 1: eq. 47 from theory vs simulation, and check 6 (Tables 7 and 8)
-grid, step, F = belief_densities(params)
+#%% 6. Figure 1: eq. 35 from theory vs simulation, and check 6 (Tables 7 and 8)
+grid, step, g = belief_densities(params)
 sims = {seed: run_simulation(params, N_FIG, seed) for seed in FIG1_SEEDS}
 
-# Check 6: beliefs of simulated survivors vs theoretical F_a (Kolmogorov-Smirnov)
+# Check 6: beliefs of simulated survivors vs theoretical G_a (eq. 24; Kolmogorov-Smirnov)
 ks_rows = []
 for age in FIG1_AGES:
-    theory_cdf = np.cumsum(F[age]) / F[age].sum()
+    theory_cdf = np.cumsum(g[age]) / g[age].sum()
     sim_phis = sims[SEED][(sims[SEED]["t"] == age) & (sims[SEED]["closed"] == False)]["phi"].to_numpy()
     ks = stats.kstest(sim_phis, lambda x, c=theory_cdf: np.interp(x, grid, c))
     ks_rows.append([age, len(sim_phis), ks.statistic, ks.pvalue, decision(ks.pvalue, SIG_LEVEL)])
@@ -263,16 +266,16 @@ print("CHECK 6: beliefs of survivors, simulation vs theory (Table 7)")
 print(pd.DataFrame(ks_rows, columns=["age", "survivors", "KS", "p-value", "Decision"]).round(4).to_string(index=False))
 print()
 
-# Curves: theory (from F) vs simulation (counted from simulated survivors)
+# Curves: theory (from g) vs simulation (counted from simulated survivors)
 r_grid = np.arange(R_MIN, R_MAX + R_STEP / 2, R_STEP)
-theory_curves = {age: [eq47_theory(r, age, params, grid, step, F) for r in r_grid] for age in FIG1_AGES}
+theory_curves = {age: [eq35_theory(r, age, params, grid, step, g) for r in r_grid] for age in FIG1_AGES}
 rows = []
 for age in FIG1_AGES:
     for r in [-0.6, -0.4, -0.2, -0.1, 0.1, 0.2, 0.4]:
-        th = eq47_theory(r, age, params, grid, step, F)
-        sim = [eq47_simulated(sims[s], age, r, params) for s in FIG1_SEEDS]
+        th = eq35_theory(r, age, params, grid, step, g)
+        sim = [eq35_simulated(sims[s], age, r, params) for s in FIG1_SEEDS]
         rows.append([age, r, th, np.mean(sim), max(abs(v - th) for v in sim)])
-print("FIGURE 1: eq. 47 theory vs simulation (Table 8)")
+print("FIGURE 1: eq. 35 theory vs simulation (Table 8)")
 print(pd.DataFrame(rows, columns=["age", "r", "theory", "simulation", "max |sim - theory|"]).round(4).to_string(index=False))
 print()
 
@@ -291,9 +294,9 @@ if RUN_POWER_CHECK:
     print()
 
 
-#%% 8. Funds that actually earned r (dots) vs eq. 47 (Table 9)
+#%% 8. Funds that actually earned r (dots) vs eq. 35 (Table 9)
 df_big = run_simulation(params, N_BIG, SEED)
-df_big["new_flow"] = np.where(df_big["closed"], -1.0, df_big["flow"] - df_big["r"])   # eq. 46 definition
+df_big["new_flow"] = np.where(df_big["closed"], -1.0, df_big["flow"] - df_big["r"])   # eq. 33 definition (p. 1285)
 
 edges = np.arange(DOTS_R_MIN, DOTS_R_MAX + BIN_WIDTH / 2, BIN_WIDTH)
 dot_rows = []
@@ -304,10 +307,10 @@ for age in DOTS_AGES:
         if len(b) >= MIN_BIN_COUNT:
             r_mean = b["r"].mean()
             dot_rows.append([age, len(b), r_mean, b["new_flow"].mean(),
-                             eq47_theory(r_mean, age, params, grid, step, F),
-                             eq47_theory(r_mean, age, params, grid, step, F, weighted=True)])
-dots_table = pd.DataFrame(dot_rows, columns=["age", "n", "r", "simulated", "eq. 47", "weighted"])
-print(f"REALISED RETURNS vs eq. 47 (N = {N_BIG}) (Table 9)")
+                             eq35_theory(r_mean, age, params, grid, step, g),
+                             eq35_theory(r_mean, age, params, grid, step, g, weighted=True)])
+dots_table = pd.DataFrame(dot_rows, columns=["age", "n", "r", "simulated", "eq. 35", "weighted"])
+print(f"REALISED RETURNS vs eq. 35 (N = {N_BIG}) (Table 9)")
 print(dots_table[dots_table["r"] < -0.05].round(3).to_string(index=False))
 print()
 
@@ -327,7 +330,7 @@ def outcomes(p):
         "survival 20y (sim)": np.mean([surv(d, p["T"]) for d in sim]),
         "survival 20y (Prop. 4)": P[p["T"]],
         "share alpha > f": 1 - stats.norm.cdf((p["f"] - p["phi0"]) / p["eta"]),
-        "flow sensitivity age 2": omega / (gamma + 3 * omega) / p["f"] - 1,     # slope of eq. 46 at r = 0
+        "flow sensitivity age 2": omega / (gamma + 3 * omega) / p["f"] - 1,     # slope of eq. 34 at r = 0
         "flow sensitivity age 20": omega / (gamma + 21 * omega) / p["f"] - 1,
         "sd of r": np.mean([d["r"].std() for d in sim]),
         "mean r": np.mean([d["r"].mean() for d in sim]),                         # should stay ~0
@@ -349,7 +352,7 @@ print(cs_table.round(3).to_string())
 print()
 
 
-#%% 10. Publication figures (no titles: captions go in the document)
+#%% 10. Publication figures
 os.makedirs(FIG_DIR, exist_ok=True)
 INK, GRID_C, SIM_C, BLUE = "#222222", "#d9d9d9", "#eb6834", "#2a78d6"
 AGE_STYLE = {2: ("#3987e5", "-"), 5: ("#256abf", "--"), 10: ("#184f95", "-."), 20: ("#0d366b", ":")}
@@ -381,7 +384,7 @@ with plt.rc_context(STYLE):
     fig, axes = plt.subplots(1, len(FIG1_AGES), figsize=(FIG_WIDTH, 2.4), sharey=True)
     for ax, age in zip(axes, FIG1_AGES):
         phis = np.sort(sims[SEED][(sims[SEED]["t"] == age) & ~sims[SEED]["closed"]]["phi"].to_numpy())
-        ax.plot(grid * 100, np.cumsum(F[age]) / F[age].sum(), color=INK, label="Theory")
+        ax.plot(grid * 100, np.cumsum(g[age]) / g[age].sum(), color=INK, label="Theory")
         ax.step(phis * 100, np.arange(1, len(phis) + 1) / len(phis), color=SIM_C, linewidth=1, linestyle="--", label="Simulation")
         ax.set(xlim=(params["phi_bar"] * 100, 20), xticks=[5, 10, 15, 20], xlabel=r"Belief $\phi$ (%)")
         ax.text(0.95, 0.06, f"Age {age}", transform=ax.transAxes, ha="right")
@@ -396,7 +399,7 @@ with plt.rc_context(STYLE):
     for age in FIG1_AGES:
         colour, style = AGE_STYLE[age]
         ax.plot(r_grid, theory_curves[age], color=colour, linestyle=style, label=f"Age {age} (theory)")
-        sim_mean = [np.mean([eq47_simulated(sims[s], age, r, params) for s in FIG1_SEEDS]) for r in marker_r]
+        sim_mean = [np.mean([eq35_simulated(sims[s], age, r, params) for s in FIG1_SEEDS]) for r in marker_r]
         ax.plot(marker_r, sim_mean, linestyle="none", marker="o", markersize=4.5,
                 markerfacecolor="white", markeredgecolor=colour, markeredgewidth=1.1)
     ax.plot([], [], linestyle="none", marker="o", markerfacecolor="white", markeredgecolor=INK,
@@ -407,14 +410,14 @@ with plt.rc_context(STYLE):
     ax.legend(loc="upper left")
     save(fig, "fig_flow_performance")
 
-    # Realised returns: simulation vs eq. 47 and weighted eq. 47
+    # Realised returns: simulation vs eq. 35 and weighted eq. 35
     r_neg = np.arange(DOTS_R_MIN, DOTS_R_MAX + 0.0025, 0.0025)
     fig, axes = plt.subplots(1, len(DOTS_AGES), figsize=(FIG_WIDTH, 2.6), sharey=True)
     for ax, age in zip(axes, DOTS_AGES):
-        ax.plot(r_neg, [eq47_theory(r, age, params, grid, step, F) for r in r_neg],
-                color=INK, linestyle="--", linewidth=1.2, label="Eq. 47")
-        ax.plot(r_neg, [eq47_theory(r, age, params, grid, step, F, weighted=True) for r in r_neg],
-                color=BLUE, label=r"Eq. 47 weighted by $P(r\mid\phi)$")
+        ax.plot(r_neg, [eq35_theory(r, age, params, grid, step, g) for r in r_neg],
+                color=INK, linestyle="--", linewidth=1.2, label="Eq. 35")
+        ax.plot(r_neg, [eq35_theory(r, age, params, grid, step, g, weighted=True) for r in r_neg],
+                color=BLUE, label=r"Eq. 35 weighted by $P(r\mid\phi)$")
         d = dots_table[dots_table["age"] == age]
         ax.plot(d["r"], d["simulated"], linestyle="none", marker="o", markersize=5,
                 markerfacecolor=SIM_C, markeredgecolor="white", markeredgewidth=0.8, label="Simulation")
